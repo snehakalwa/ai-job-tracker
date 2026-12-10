@@ -1,0 +1,20 @@
+body {
+  margin: 0;
+  font-family: "Segoe UI", sans-serif;
+  background: #172033;
+  color: #eef1f7;
+}
+main { padding: 24px; }
+form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+input, select, button { font: inherit; padding: 6px 10px; }
+.board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(180px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+}
+section { background: #222d45; border-radius: 8px; padding: 12px; }
+h2 { font-size: 1rem; margin-top: 0; }
+article { background: #fff; color: #172033; border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+article p { margin: 4px 0 8px; }
+article button { margin-left: 6px; }
