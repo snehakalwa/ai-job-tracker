@@ -1,4 +1,6 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Form, HTTPException, UploadFile
+import re
+from pypdf import PdfReader
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
@@ -63,3 +65,31 @@ def delete_application(app_id: int):
         session.delete(job)
         session.commit()
         return {"deleted": app_id}
+
+@app.post("/api/resume")
+def read_resume(file: UploadFile):
+    try:
+        reader = PdfReader(file.file)
+        text = "\n".join(page.extract_text() for page in reader.pages)
+    except Exception:
+        raise HTTPException(400, "Could not read this PDF")
+    return {"text": text}
+
+SKILLS = ["Python", "Java", "SQL", "React", "JavaScript", "TypeScript",
+          "HTML", "CSS", "FastAPI", "Git", "AWS", "Docker",
+          "Machine Learning", "NLP"]
+
+def find_skills(text):
+    return {s for s in SKILLS
+            if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text, re.IGNORECASE)}
+
+@app.post("/api/match")
+def match_resume(file: UploadFile, job_description: str = Form()):
+    resume_skills = find_skills(read_resume(file)["text"])
+    job_skills = find_skills(job_description)
+    matched = job_skills & resume_skills
+    return {
+        "score": round(100 * len(matched) / len(job_skills)) if job_skills else None,
+        "matched": sorted(matched),
+        "missing": sorted(job_skills - resume_skills),
+    }

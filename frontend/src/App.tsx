@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Match from "./Match";
 
 const API = "http://localhost:8000/api/applications";
 const STATUSES = ["Saved", "Applied", "Interview", "Offer", "Rejected"];
@@ -79,6 +80,7 @@ export default function App() {
           </section>
         ))}
       </div>
+            <Match />
     </main>
   );
 }
