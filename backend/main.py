@@ -52,13 +52,18 @@ class User(SQLModel, table=True):
     password_hash: str
 
 
-engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///jobs.db"))
+db_url = os.getenv("DATABASE_URL", "sqlite:///jobs.db")
+if db_url.startswith("postgres://"):
+    db_url = db_url.replace("postgres://", "postgresql+psycopg://", 1)
+elif db_url.startswith("postgresql://"):
+    db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
+engine = create_engine(db_url, pool_pre_ping=True)
 SQLModel.metadata.create_all(engine)
 
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(","),,
     allow_methods=["*"],
     allow_headers=["*"],
 )
