@@ -52,4 +52,4 @@ Open http://localhost:5173. API docs are at http://localhost:8000/docs.
 
 - User login (JWT)
 - Background processing for AI analysis
-- Tests, Docker and deployment
+- Tests, Docker and deploymentgit add .

@@ -1,12 +1,27 @@
-from fastapi import FastAPI, Form, HTTPException, UploadFile
-import re
 import json
 import os
+from datetime import datetime, timedelta, timezone
+
+import jwt
 from dotenv import load_dotenv
-from google import genai
-from pypdf import PdfReader
+from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from google import genai
+from pwdlib import PasswordHash
+from pypdf import PdfReader
+import re
 from sqlmodel import Field, Session, SQLModel, create_engine, select
+
+load_dotenv()
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError("Add SECRET_KEY to backend/.env")
+
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+hasher = PasswordHash.recommended()
+bearer = HTTPBearer()
+
 
 class ApplicationCreate(SQLModel):
     company: str
@@ -14,11 +29,28 @@ class ApplicationCreate(SQLModel):
     status: str = "Saved"
     job_description: str = ""
 
+
 class Application(ApplicationCreate, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int | None = Field(default=None, index=True)
     match_score: int | None = None
     analysis: str = ""
-    
+
+
+class StatusUpdate(SQLModel):
+    status: str
+
+
+class Credentials(SQLModel):
+    email: str
+    password: str
+
+
+class User(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    email: str = Field(unique=True, index=True)
+    password_hash: str
+
 
 engine = create_engine("sqlite:///jobs.db")
 SQLModel.metadata.create_all(engine)
@@ -31,86 +63,117 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+def make_token(user_id: int):
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
+    return jwt.encode(
+        {"sub": str(user_id), "exp": expires}, SECRET_KEY, algorithm="HS256"
+    )
+
+
+def current_user_id(
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+) -> int:
+    try:
+        payload = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
+        return int(payload["sub"])
+    except Exception:
+        raise HTTPException(401, "Invalid or expired token")
+
+
+def get_own_job(session: Session, app_id: int, user_id: int) -> Application:
+    job = session.get(Application, app_id)
+    if not job or job.user_id != user_id:
+        raise HTTPException(404, "Application not found")
+    return job
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
 
-@app.post("/api/applications")
-def add_application(data: ApplicationCreate):
+
+@app.post("/api/signup")
+def signup(data: Credentials):
+    email = data.email.strip().lower()
+    if len(data.password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
     with Session(engine) as session:
-        application = Application.model_validate(data)
+        if session.exec(select(User).where(User.email == email)).first():
+            raise HTTPException(400, "Email already registered")
+        user = User(email=email, password_hash=hasher.hash(data.password))
+        session.add(user)
+        session.commit()
+        session.refresh(user)
+        return {"token": make_token(user.id)}
+
+
+@app.post("/api/login")
+def login(data: Credentials):
+    email = data.email.strip().lower()
+    with Session(engine) as session:
+        user = session.exec(select(User).where(User.email == email)).first()
+        if not user or not hasher.verify(data.password, user.password_hash):
+            raise HTTPException(401, "Wrong email or password")
+        return {"token": make_token(user.id)}
+
+
+@app.get("/api/applications")
+def list_applications(user_id: int = Depends(current_user_id)):
+    with Session(engine) as session:
+        query = select(Application).where(Application.user_id == user_id)
+        return session.exec(query).all()
+
+
+@app.post("/api/applications")
+def add_application(
+    data: ApplicationCreate, user_id: int = Depends(current_user_id)
+):
+    with Session(engine) as session:
+        application = Application.model_validate(data, update={"user_id": user_id})
         session.add(application)
         session.commit()
         session.refresh(application)
         return application
 
-@app.get("/api/applications")
-def list_applications():
-    with Session(engine) as session:
-        return session.exec(select(Application)).all()
-class StatusUpdate(SQLModel):
-    status: str
 
 @app.patch("/api/applications/{app_id}")
-def update_status(app_id: int, data: StatusUpdate):
+def update_status(
+    app_id: int, data: StatusUpdate, user_id: int = Depends(current_user_id)
+):
     with Session(engine) as session:
-        job = session.get(Application, app_id)
-        if not job:
-            raise HTTPException(404, "Application not found")
+        job = get_own_job(session, app_id, user_id)
         job.status = data.status
         session.add(job)
         session.commit()
         session.refresh(job)
         return job
 
+
 @app.delete("/api/applications/{app_id}")
-def delete_application(app_id: int):
+def delete_application(app_id: int, user_id: int = Depends(current_user_id)):
     with Session(engine) as session:
-        job = session.get(Application, app_id)
-        if not job:
-            raise HTTPException(404, "Application not found")
+        job = get_own_job(session, app_id, user_id)
         session.delete(job)
         session.commit()
         return {"deleted": app_id}
 
-@app.post("/api/resume")
-def read_resume(file: UploadFile):
+
+def read_resume_text(file: UploadFile) -> str:
     try:
         reader = PdfReader(file.file)
-        text = "\n".join(page.extract_text() for page in reader.pages)
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
     except Exception:
         raise HTTPException(400, "Could not read this PDF")
-    return {"text": text}
 
-SKILLS = ["Python", "Java", "SQL", "React", "JavaScript", "TypeScript",
-          "HTML", "CSS", "FastAPI", "Git", "AWS", "Docker",
-          "Machine Learning", "NLP"]
 
-def find_skills(text):
-    return {s for s in SKILLS
-            if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text, re.IGNORECASE)}
-
-@app.post("/api/match")
-def match_resume(file: UploadFile, job_description: str = Form()):
-    resume_skills = find_skills(read_resume(file)["text"])
-    job_skills = find_skills(job_description)
-    matched = job_skills & resume_skills
-    return {
-        "score": round(100 * len(matched) / len(job_skills)) if job_skills else None,
-        "matched": sorted(matched),
-        "missing": sorted(job_skills - resume_skills),
-    }
-
-load_dotenv()
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-
-def remove_contact_info(text):
+def remove_contact_info(text: str) -> str:
     text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[email]", text)
     return re.sub(r"\+?\d[\d\s-]{8,}\d", "[phone]", text)
 
-@app.post("/api/analyze")
-def analyze(file: UploadFile, job_description: str = Form()):
-    resume = remove_contact_info(read_resume(file)["text"])
+
+def run_analysis(file: UploadFile, job_description: str) -> dict:
+    resume = remove_contact_info(read_resume_text(file))
     prompt = f"""Compare this resume with the job description.
 Return only JSON with these keys:
 score (integer 0-100), matched_skills (list), missing_skills (list),
@@ -128,18 +191,20 @@ Job description:
             config={"response_mime_type": "application/json"},
         )
         return json.loads(response.text)
-    except Exception:
+    except Exception as e:
+        print("AI error:", e)
         raise HTTPException(502, "AI request failed")
 
+
 @app.post("/api/applications/{app_id}/analyze")
-def analyze_application(app_id: int, file: UploadFile):
+def analyze_application(
+    app_id: int, file: UploadFile, user_id: int = Depends(current_user_id)
+):
     with Session(engine) as session:
-        job = session.get(Application, app_id)
-        if not job:
-            raise HTTPException(404, "Application not found")
+        job = get_own_job(session, app_id, user_id)
         if not job.job_description.strip():
             raise HTTPException(400, "Add a job description first")
-        result = analyze(file, job.job_description)
+        result = run_analysis(file, job.job_description)
         job.match_score = result["score"]
         job.analysis = json.dumps(result)
         session.add(job)

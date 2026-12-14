@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-const API = "http://localhost:8000/api/applications";
+const BASE = "http://localhost:8000/api";
+const API = `${BASE}/applications`;
 const STATUSES = ["Saved", "Applied", "Interview", "Offer", "Rejected"];
 
 type Job = {
@@ -13,7 +14,7 @@ type Job = {
   analysis: string;
 };
 
-type Analysis = { missing_skills?: string[]; suggestions?: string[] };
+type Analysis = { suggestions?: string[] };
 
 function parseAnalysis(text: string): Analysis {
   try {
@@ -23,18 +24,126 @@ function parseAnalysis(text: string): Analysis {
   }
 }
 
+function readToken(): string | null {
+  try {
+    return localStorage.getItem("token");
+  } catch {
+    return null;
+  }
+}
+
+function AuthForm({ onToken }: { onToken: (token: string) => void }) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [error, setError] = useState("");
+
+  async function submit(formData: FormData) {
+    setError("");
+    try {
+      const res = await fetch(`${BASE}/${mode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: formData.get("email"),
+          password: formData.get("password"),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(
+          typeof data.detail === "string" ? data.detail : "Please check your details."
+        );
+        return;
+      }
+      onToken(data.token);
+    } catch {
+      setError("Could not reach the server.");
+    }
+  }
+
+  return (
+    <main>
+      <h1>Job Tracker</h1>
+      <h2>{mode === "login" ? "Log in" : "Create an account"}</h2>
+      <form action={submit} className="auth">
+        <input name="email" type="email" placeholder="Email" required />
+        <input
+          name="password"
+          type="password"
+          placeholder="Password (8+ characters)"
+          minLength={8}
+          required
+        />
+        <button type="submit">{mode === "login" ? "Log in" : "Sign up"}</button>
+      </form>
+      {error && <p>{error}</p>}
+      <p>
+        {mode === "login" ? "New here? " : "Already have an account? "}
+        <button onClick={() => setMode(mode === "login" ? "signup" : "login")}>
+          {mode === "login" ? "Create an account" : "Log in"}
+        </button>
+      </p>
+    </main>
+  );
+}
+
 export default function App() {
+  const [token, setToken] = useState<string | null>(readToken);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [resume, setResume] = useState<File | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState("");
 
+  function saveToken(newToken: string) {
+    try {
+      localStorage.setItem("token", newToken);
+    } catch {
+      // storage unavailable: the login lasts until the page closes
+    }
+    setToken(newToken);
+  }
+
+  function logout() {
+    try {
+      localStorage.removeItem("token");
+    } catch {
+      // nothing to remove
+    }
+    setToken(null);
+    setJobs([]);
+  }
+
+  async function api(
+    url: string,
+    options: { method?: string; headers?: Record<string, string>; body?: BodyInit } = {}
+  ) {
+    const res = await fetch(url, {
+      ...options,
+      headers: { ...options.headers, Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      logout();
+      return null;
+    }
+    return res;
+  }
+
   useEffect(() => {
-    fetch(API).then((res) => res.json()).then(setJobs);
-  }, []);
+    if (!token) return;
+    fetch(API, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => {
+        if (res.status === 401) {
+          logout();
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((data) => data && setJobs(data));
+  }, [token]);
+
+  if (!token) return <AuthForm onToken={saveToken} />;
 
   async function addJob(formData: FormData) {
-    const res = await fetch(API, {
+    const res = await api(API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -43,26 +152,26 @@ export default function App() {
         job_description: formData.get("job_description"),
       }),
     });
-    if (!res.ok) return;
+    if (!res || !res.ok) return;
     const newJob = await res.json();
     setJobs((current) => [...current, newJob]);
   }
 
   async function changeStatus(id: number, status: string) {
-    const res = await fetch(`${API}/${id}`, {
+    const res = await api(`${API}/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    if (!res.ok) return;
+    if (!res || !res.ok) return;
     setJobs((current) =>
       current.map((j) => (j.id === id ? { ...j, status } : j))
     );
   }
 
   async function deleteJob(id: number) {
-    const res = await fetch(`${API}/${id}`, { method: "DELETE" });
-    if (!res.ok) return;
+    const res = await api(`${API}/${id}`, { method: "DELETE" });
+    if (!res || !res.ok) return;
     setJobs((current) => current.filter((j) => j.id !== id));
   }
 
@@ -76,7 +185,8 @@ export default function App() {
     try {
       const body = new FormData();
       body.append("file", resume);
-      const res = await fetch(`${API}/${id}/analyze`, { method: "POST", body });
+      const res = await api(`${API}/${id}/analyze`, { method: "POST", body });
+      if (!res) return;
       if (!res.ok) {
         setError("The analysis failed. Please try again.");
         return;
@@ -92,7 +202,10 @@ export default function App() {
 
   return (
     <main>
-      <h1>Job Tracker</h1>
+      <div className="topbar">
+        <h1>Job Tracker</h1>
+        <button onClick={logout}>Log out</button>
+      </div>
 
       <form action={addJob}>
         <input name="company" placeholder="Company" required />

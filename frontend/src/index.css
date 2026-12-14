@@ -18,3 +18,5 @@ h2 { font-size: 1rem; margin-top: 0; }
 article { background: #fff; color: #172033; border-radius: 6px; padding: 10px; margin-bottom: 10px; }
 article p { margin: 4px 0 8px; }
 article button { margin-left: 6px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; }
+.auth { flex-direction: column; max-width: 320px; }
