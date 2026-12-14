@@ -8,6 +8,7 @@ A full-stack app to track job applications on a status board and check how well 
 - Add, move and delete job applications (data is stored in a database)
 - Upload a resume (PDF) and get an AI match score, matched and missing skills, and three tips for each job
 - Email and phone number are removed from the resume text before it is sent to the AI
+- User accounts: sign up and log in with JWT; each user sees only their own jobs (passwords are stored as hashes)
 
 ## Tech stack
 
@@ -50,6 +51,5 @@ Open http://localhost:5173. API docs are at http://localhost:8000/docs.
 
 ## Roadmap
 
-- User login (JWT)
 - Background processing for AI analysis
 - Tests, Docker and deploymentgit add .
