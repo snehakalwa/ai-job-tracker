@@ -52,7 +52,7 @@ class User(SQLModel, table=True):
     password_hash: str
 
 
-engine = create_engine("sqlite:///jobs.db")
+engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///jobs.db"))
 SQLModel.metadata.create_all(engine)
 
 app = FastAPI()
