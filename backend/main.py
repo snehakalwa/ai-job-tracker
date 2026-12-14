@@ -16,6 +16,9 @@ class ApplicationCreate(SQLModel):
 
 class Application(ApplicationCreate, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    match_score: int | None = None
+    analysis: str = ""
+    
 
 engine = create_engine("sqlite:///jobs.db")
 SQLModel.metadata.create_all(engine)
@@ -127,3 +130,19 @@ Job description:
         return json.loads(response.text)
     except Exception:
         raise HTTPException(502, "AI request failed")
+
+@app.post("/api/applications/{app_id}/analyze")
+def analyze_application(app_id: int, file: UploadFile):
+    with Session(engine) as session:
+        job = session.get(Application, app_id)
+        if not job:
+            raise HTTPException(404, "Application not found")
+        if not job.job_description.strip():
+            raise HTTPException(400, "Add a job description first")
+        result = analyze(file, job.job_description)
+        job.match_score = result["score"]
+        job.analysis = json.dumps(result)
+        session.add(job)
+        session.commit()
+        session.refresh(job)
+        return job
