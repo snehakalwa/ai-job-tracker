@@ -1,5 +1,9 @@
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 import re
+import json
+import os
+from dotenv import load_dotenv
+from google import genai
 from pypdf import PdfReader
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Field, Session, SQLModel, create_engine, select
@@ -93,3 +97,33 @@ def match_resume(file: UploadFile, job_description: str = Form()):
         "matched": sorted(matched),
         "missing": sorted(job_skills - resume_skills),
     }
+
+load_dotenv()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+def remove_contact_info(text):
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[email]", text)
+    return re.sub(r"\+?\d[\d\s-]{8,}\d", "[phone]", text)
+
+@app.post("/api/analyze")
+def analyze(file: UploadFile, job_description: str = Form()):
+    resume = remove_contact_info(read_resume(file)["text"])
+    prompt = f"""Compare this resume with the job description.
+Return only JSON with these keys:
+score (integer 0-100), matched_skills (list), missing_skills (list),
+suggestions (list of 3 short, specific tips to improve the resume for this job).
+
+Resume:
+{resume}
+
+Job description:
+{job_description}"""
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.6-flash",
+            contents=prompt,
+            config={"response_mime_type": "application/json"},
+        )
+        return json.loads(response.text)
+    except Exception:
+        raise HTTPException(502, "AI request failed")
