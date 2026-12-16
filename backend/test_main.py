@@ -109,3 +109,15 @@ def test_analyze_saves_score(monkeypatch):
     )
     assert res.status_code == 200
     assert res.json()["match_score"] == 77
+
+def test_daily_limit_per_user(monkeypatch):
+    monkeypatch.setattr(
+        main, "run_analysis", lambda file, jd: {"score": 50, "suggestions": []}
+    )
+    monkeypatch.setattr(main, "DAILY_LIMIT_PER_USER", 1)
+    _, headers = new_user()
+    job = add_job(headers)
+    files = {"file": ("resume.pdf", b"fake pdf", "application/pdf")}
+    url = f"/api/applications/{job['id']}/analyze"
+    assert client.post(url, headers=headers, files=files).status_code == 200
+    assert client.post(url, headers=headers, files=files).status_code == 429

@@ -11,7 +11,7 @@ from google import genai
 from pwdlib import PasswordHash
 from pypdf import PdfReader
 import re
-from sqlmodel import Field, Session, SQLModel, create_engine, select
+from sqlmodel import Field, Session, SQLModel, create_engine, func, select
 
 load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -50,6 +50,19 @@ class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     email: str = Field(unique=True, index=True)
     password_hash: str
+
+DAILY_LIMIT_PER_USER = int(os.getenv("DAILY_LIMIT_PER_USER", "10"))
+DAILY_LIMIT_TOTAL = int(os.getenv("DAILY_LIMIT_TOTAL", "100"))
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+class AnalysisLog(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    created_at: datetime = Field(default_factory=utc_now, index=True)
 
 
 db_url = os.getenv("DATABASE_URL", "sqlite:///jobs.db")
@@ -200,6 +213,21 @@ Job description:
         print("AI error:", e)
         raise HTTPException(502, "AI request failed")
 
+def check_daily_limits(session: Session, user_id: int):
+    since = utc_now() - timedelta(days=1)
+    total = session.exec(
+        select(func.count()).select_from(AnalysisLog).where(AnalysisLog.created_at > since)
+    ).one()
+    mine = session.exec(
+        select(func.count())
+        .select_from(AnalysisLog)
+        .where(AnalysisLog.created_at > since, AnalysisLog.user_id == user_id)
+    ).one()
+    if mine >= DAILY_LIMIT_PER_USER:
+        raise HTTPException(429, "Daily analysis limit reached. Try again tomorrow.")
+    if total >= DAILY_LIMIT_TOTAL:
+        raise HTTPException(429, "The app has reached its daily analysis limit.")
+
 
 @app.post("/api/applications/{app_id}/analyze")
 def analyze_application(
@@ -209,6 +237,9 @@ def analyze_application(
         job = get_own_job(session, app_id, user_id)
         if not job.job_description.strip():
             raise HTTPException(400, "Add a job description first")
+        check_daily_limits(session, user_id)
+        session.add(AnalysisLog(user_id=user_id))
+        session.commit()
         result = run_analysis(file, job.job_description)
         job.match_score = result["score"]
         job.analysis = json.dumps(result)

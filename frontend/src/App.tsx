@@ -187,8 +187,12 @@ export default function App() {
       body.append("file", resume);
       const res = await api(`${API}/${id}/analyze`, { method: "POST", body });
       if (!res) return;
-      if (!res.ok) {
-        setError("The analysis failed. Please try again.");
+            if (!res.ok) {
+        setError(
+          res.status === 429
+            ? "Daily analysis limit reached. Try again tomorrow."
+            : "The analysis failed. Please try again."
+        );
         return;
       }
       const updated = await res.json();
