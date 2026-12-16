@@ -2,6 +2,12 @@
 
 A full-stack app to track job applications on a status board and check how well your resume matches each job, using an AI model.
 
+**Live demo:** https://ai-job-tracker-ruby.vercel.app
+
+The backend runs on a free plan and sleeps when idle, so the first request after a quiet period can take up to a minute.
+
+Resumes are sent to the Google Gemini API for analysis (email and phone number are removed first). Please don't upload anything you wouldn't want processed that way.
+
 ## Features
 
 - Kanban-style board: Saved, Applied, Interview, Offer, Rejected
